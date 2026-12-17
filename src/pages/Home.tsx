@@ -28,7 +28,7 @@ export default function Home() {
 
   return (
     <Shell>
-      <h1 style={{ fontSize: 24, fontWeight: 600, color: 'var(--ink)' }}>{greet}, {s.firstName || 'Aanya'}</h1>
+      <h1 style={{ fontSize: 24, fontWeight: 600, color: 'var(--ink)' }}>{greet}, {s.firstName || 'there'}</h1>
       <p style={{ fontSize: 13, color: 'var(--text-secondary)', marginTop: 18 }}>Here’s what’s happening with your page today.</p>
       <div className="home-grid4">
         {[0, 1, 2, 3].map((i) => (

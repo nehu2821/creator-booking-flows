@@ -1,6 +1,7 @@
 import { useNavigate } from 'react-router-dom';
 import { CheckCircle, CreditCard, Image, LinkSimple, PaperPlaneTilt, PushPin, CaretDown, Image as Img } from '@phosphor-icons/react';
 import { useStore } from '../store';
+import { api } from '../api';
 
 const COLORS: { name: string; hex: string }[] = [
   { name: 'Purple', hex: '#592eff' },
@@ -98,7 +99,12 @@ function MiniSite({ color, font, name, photo, username }: { color: string; font:
 
 export default function Website() {
   const nav = useNavigate();
-  const { s, set } = useStore();
+  const { s, patchUser } = useStore();
+  const choose = (p: { siteColor?: string; siteFont?: string }) => {
+    const next = { siteColor: p.siteColor ?? s.siteColor, siteFont: p.siteFont ?? s.siteFont };
+    patchUser(next);
+    api.saveSite(next.siteColor, next.siteFont).catch(() => undefined);
+  };
   const color = COLORS.find((c) => c.name === s.siteColor) ?? COLORS[0];
   const font = FONTS.find((f) => f.name === s.siteFont) ?? FONTS[0];
   const username = s.username || 'aanya';
@@ -125,7 +131,7 @@ export default function Website() {
               <p className="lbl">Color</p>
               <div className="swatches" role="radiogroup" aria-label="Color">
                 {COLORS.map((c) => (
-                  <button key={c.name} role="radio" aria-checked={c.name === color.name} className={'swatch' + (c.name === color.name ? ' active' : '')} onClick={() => set({ siteColor: c.name })}>
+                  <button key={c.name} role="radio" aria-checked={c.name === color.name} className={'swatch' + (c.name === color.name ? ' active' : '')} onClick={() => choose({ siteColor: c.name })}>
                     <span className="dot" style={{ background: c.hex }} />
                     {c.name}
                   </button>
@@ -134,7 +140,7 @@ export default function Website() {
               <p className="lbl">Font</p>
               <div className="font-opts" role="radiogroup" aria-label="Font">
                 {FONTS.map((f) => (
-                  <button key={f.name} role="radio" aria-checked={f.name === font.name} className={'font-opt' + (f.name === font.name ? ' active' : '')} style={{ fontFamily: f.css }} onClick={() => set({ siteFont: f.name })}>
+                  <button key={f.name} role="radio" aria-checked={f.name === font.name} className={'font-opt' + (f.name === font.name ? ' active' : '')} style={{ fontFamily: f.css }} onClick={() => choose({ siteFont: f.name })}>
                     <span className="aa">Aa</span> {f.name}
                   </button>
                 ))}

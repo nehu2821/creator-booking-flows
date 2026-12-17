@@ -3,30 +3,22 @@ import { useNavigate } from 'react-router-dom';
 import { ImageSquare, Warning, WarningCircle } from '@phosphor-icons/react';
 import { AuthLayout } from './Auth';
 import { useStore } from '../store';
-
-export const TAKEN_USERNAMES = ['priya', 'rohan', 'creator', 'admin'];
-
-function suggestionsFor(u: string, first: string, last: string) {
-  const base = u.replace(/[^a-z0-9._]/g, '');
-  const out = [
-    last ? `${base}.${last.toLowerCase().replace(/[^a-z]/g, '')}` : `${base}.official`,
-    last ? `${base}_${last[0].toLowerCase()}` : `${base}_1`,
-    `its${base}`,
-  ];
-  return out.filter((x) => !TAKEN_USERNAMES.includes(x));
-}
+import { ApiError, api } from '../api';
 
 type CropState = { src: string } | null;
 
 export default function Profile() {
   const nav = useNavigate();
-  const { s, set } = useStore();
+  const { s, setUser } = useStore();
   const [first, setFirst] = useState(s.firstName);
   const [last, setLast] = useState(s.lastName);
   const [username, setUsername] = useState(s.username);
   const [photo, setPhoto] = useState<string | null>(s.photo);
   const [photoError, setPhotoError] = useState('');
-  const [userError, setUserError] = useState(false);
+  const [userError, setUserError] = useState('');
+  const [suggestions, setSuggestions] = useState<string[]>([]);
+  const [formError, setFormError] = useState('');
+  const [busy, setBusy] = useState(false);
   const [crop, setCrop] = useState<CropState>(null);
   const [failed, setFailed] = useState(false);
   const fileRef = useRef<HTMLInputElement>(null);
@@ -53,13 +45,24 @@ export default function Profile() {
     reader.readAsDataURL(f);
   };
 
-  const submit = (e: React.FormEvent) => {
+  const submit = async (e: React.FormEvent) => {
     e.preventDefault();
-    const u = username.trim().toLowerCase();
-    if (TAKEN_USERNAMES.includes(u)) { setUserError(true); return; }
     if (!photo) { setPhotoError('A profile photo is required'); return; }
-    set({ firstName: first.trim(), lastName: last.trim(), username: u, photo });
-    nav('/website');
+    setBusy(true);
+    setFormError('');
+    try {
+      const { user } = await api.saveProfile({ firstName: first.trim(), lastName: last.trim(), username: username.trim().toLowerCase(), photo });
+      setUser(user);
+      nav('/website');
+    } catch (err) {
+      const field = err instanceof ApiError ? err.data.field : undefined;
+      const msg = err instanceof Error ? err.message : 'Something went wrong.';
+      if (field === 'username') { setUserError(msg); setSuggestions((err as ApiError).data.suggestions ?? []); }
+      else if (field === 'photo') setPhotoError(msg);
+      else setFormError(msg);
+    } finally {
+      setBusy(false);
+    }
   };
 
   const btnClass = 'btn-primary' + (photoError ? ' muted' : photo && filled && !userError ? ' purple' : '');
@@ -101,23 +104,24 @@ export default function Profile() {
           <div className={'textfield' + (userError ? ' error' : '')}>
             <input
               placeholder="Choose a username" value={username} aria-label="Username"
-              onChange={(e) => { setUsername(e.target.value.toLowerCase().replace(/[^a-z0-9._]/g, '')); setUserError(false); }}
+              onChange={(e) => { setUsername(e.target.value.toLowerCase().replace(/[^a-z0-9._]/g, '')); setUserError(''); }}
             />
           </div>
           {userError && (
             <>
-              <div className="field-error" style={{ fontSize: 12 }}><WarningCircle size={14} /> This username is already taken.</div>
+              <div className="field-error" style={{ fontSize: 12 }}><WarningCircle size={14} /> {userError}</div>
               <div className="suggestions">
                 Try:
-                {suggestionsFor(username, first, last).map((x) => (
-                  <button type="button" key={x} onClick={() => { setUsername(x); setUserError(false); }}>{x}</button>
+                {suggestions.length > 0 && suggestions.map((x) => (
+                  <button type="button" key={x} onClick={() => { setUsername(x); setUserError(''); }}>{x}</button>
                 ))}
               </div>
             </>
           )}
         </div>
         <p className="profile-url">creators.app/{username || 'username'}</p>
-        <button className={btnClass} type="submit" disabled={!filled}>Continue</button>
+        {formError && <div className="field-error" role="alert" style={{ fontSize: 12, marginTop: -12 }}><WarningCircle size={14} /> {formError}</div>}
+        <button className={btnClass} type="submit" disabled={!filled || busy}>Continue</button>
       </form>
 
       {crop && (

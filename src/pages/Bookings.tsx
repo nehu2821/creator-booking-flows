@@ -5,40 +5,11 @@ import {
 } from '@phosphor-icons/react';
 import { Face, Shell, Toast, useToast } from '../components/Shell';
 import { useStore } from '../store';
+import { api, type Booking } from '../api';
 
-type Req = {
-  id: string; who: string; name: string; handle: string; history: string; kind: 'Video' | 'Voice'; mins: number; price: number;
-  when: string; whenShort: string; respond: string; conflict?: boolean; message: string; short: string; since: string;
-  aud?: 'brands'; priceLabel?: string;
-};
-type Up = { aud?: 'brands'; id: string; who: string; name: string; day: string; date: number; today?: boolean; time: string; kind: 'Video' | 'Voice'; mins: number; price: number };
-
-const REQS: Req[] = [
-  {
-    id: 'r1', who: 'priya', name: 'Priya Sharma', handle: '@priya.wellness', history: 'First-time booking', kind: 'Video', mins: 30, price: 1500,
-    when: 'Thu, Oct 8 · 4:00 – 4:30 PM', whenShort: 'Thu, Oct 8 · 4:00 PM', respond: 'Respond in 22h', conflict: true, since: 'Aug 2026',
-    message: 'Excited to chat about my wellness routine — first time booking! I’d love tips on building a morning habit.',
-    short: 'Excited to chat about my wellness routine — first time booking!',
-  },
-  {
-    id: 'r2', who: 'rohan', name: 'Rohan Mehta', handle: '@rohan.lifts', history: 'Booked 2 calls before', kind: 'Voice', mins: 15, price: 800,
-    when: 'Fri, Oct 9 · 11:00 – 11:15 AM', whenShort: 'Fri, Oct 9 · 11:00 AM', respond: 'Respond in 40h', since: 'Mar 2026',
-    message: 'Quick fitness Q&A, following up on your last reel.',
-    short: 'Quick fitness Q&A, following up on your last reel.',
-  },
-  {
-    id: 'b1', aud: 'brands', who: 'mamaearth', name: 'Mamaearth', handle: '@mamaearth.in', history: 'Brand · Skincare', kind: 'Video', mins: 30, price: 0,
-    priceLabel: '₹25k–40k budget', when: 'Mon, Oct 12 · 3:00 – 3:30 PM', whenShort: 'Mon, Oct 12 · 3:00 PM', respond: 'Respond in 30h', since: 'Oct 2026',
-    message: 'We’re planning a winter skincare campaign and would love to discuss a 3-reel collaboration with you.',
-    short: 'Winter skincare campaign — would love to discuss a 3-reel collab.',
-  },
-];
-const UPS: Up[] = [
-  { id: 'u1', who: 'kabir', name: 'Kabir Singh', day: 'TODAY', date: 5, today: true, time: '4:00 – 4:30 PM', kind: 'Video', mins: 30, price: 1500 },
-  { id: 'u2', who: 'ananya', name: 'Ananya Rao', day: 'WED', date: 7, time: '6:00 – 6:15 PM', kind: 'Voice', mins: 15, price: 800 },
-  { id: 'b2', aud: 'brands', who: 'zomato', name: 'Zomato', day: 'THU', date: 22, time: '2:00 – 2:30 PM', kind: 'Video', mins: 30, price: 0 },
-  { id: 'u3', who: 'meera', name: 'Meera Iyer', day: 'SAT', date: 10, time: '12:00 – 12:30 PM', kind: 'Video', mins: 30, price: 1500 },
-];
+type Req = Booking;
+type Up = Booking;
+const isBrand = (b: { aud?: string }) => b.aud === 'brands';
 
 const inr = (n: number) => '₹' + n.toLocaleString('en-IN');
 const priceOf = (r: { price: number; priceLabel?: string }) => r.priceLabel ?? inr(r.price);
@@ -112,13 +83,44 @@ function BookingsLanding() {
   const [params] = useSearchParams();
   const callState = params.get('call'); // demo: 'soon' (C48) | 'live' (C50)
   const [aud, setAud] = useState<'fans' | 'brands'>('fans');
-  const [reqs, setReqs] = useState(REQS);
-  const [ups, setUps] = useState(UPS);
+  const [reqs, setReqs] = useState<Req[]>([]);
+  const [ups, setUps] = useState<Up[]>([]);
+  const [loading, setLoading] = useState(true);
+  const [loadError, setLoadError] = useState('');
   const [panel, setPanel] = useState<Req | null>(null);
   const [declining, setDeclining] = useState<Req | null>(null);
   const [menu, setMenu] = useState<string | null>(null);
   const toast = useToast();
   const menuRef = useRef<HTMLDivElement>(null);
+
+  const load = async () => {
+    try {
+      const d = await api.bookings();
+      setReqs(d.requests);
+      setUps(d.upcoming);
+      setLoadError('');
+    } catch (e) {
+      setLoadError(e instanceof Error ? e.message : 'Could not load bookings.');
+    } finally {
+      setLoading(false);
+    }
+  };
+  useEffect(() => { load(); }, []);
+
+  /** Optimistic update: change the UI now, roll back if the server refuses. */
+  const run = async (apply: () => void, rollback: () => void, call: () => Promise<unknown>, okText: string, undoIds?: () => string[]) => {
+    apply();
+    try {
+      const res = await call();
+      const ids = undoIds ? undoIds() : [];
+      const fromRes = (res as { ids?: string[] })?.ids;
+      const all = fromRes ?? ids;
+      toast.show({ text: okText, undo: all.length ? async () => { await api.undo(all).catch(() => undefined); load(); } : undefined });
+    } catch (e) {
+      rollback();
+      toast.show({ text: e instanceof Error ? e.message : 'Something went wrong.' });
+    }
+  };
 
   useEffect(() => {
     const close = (e: MouseEvent) => { if (menuRef.current && !menuRef.current.contains(e.target as Node)) setMenu(null); };
@@ -126,38 +128,55 @@ function BookingsLanding() {
     return () => document.removeEventListener('mousedown', close);
   }, []);
 
+  const sortUps = (list: Up[]) => [...list].sort((a, b) => (a.today ? -1 : b.today ? 1 : a.date - b.date));
   const accept = (r: Req) => {
     const prevR = reqs, prevU = ups;
-    setReqs(reqs.filter((x) => x.id !== r.id));
-    const [, d] = r.when.match(/Oct (\d+)/) ?? [];
-    const up: Up = { aud: r.aud, id: 'a' + r.id, who: r.who, name: r.name, day: r.when.slice(0, 3).toUpperCase(), date: +d, time: r.when.split('· ')[1], kind: r.kind, mins: r.mins, price: r.price };
-    setUps([...ups, up].sort((a, b) => (a.today ? -1 : b.today ? 1 : a.date - b.date)));
     setPanel(null);
-    toast.show({ text: `Request accepted · ${r.name.split(' ')[0]}'s call is booked`, undo: () => { setReqs(prevR); setUps(prevU); } });
+    run(
+      () => { setReqs(reqs.filter((x) => x.id !== r.id)); setUps(sortUps([...ups, { ...r, status: 'accepted' }])); },
+      () => { setReqs(prevR); setUps(prevU); },
+      () => api.accept(r.id),
+      `Request accepted · ${r.name.split(' ')[0]}'s call is booked`,
+      () => [r.id],
+    );
   };
-  const decline = (r: Req) => {
+  const decline = (r: Req, reason: string, message: string) => {
     const prev = reqs;
-    setReqs(reqs.filter((x) => x.id !== r.id));
     setDeclining(null);
     setPanel(null);
-    toast.show({ text: r.aud ? `Request declined · ${r.name} has been notified` : `Request declined · ${r.name.split(' ')[0]} is refunded ${inr(r.price)}`, undo: () => setReqs(prev) });
+    run(
+      () => setReqs(reqs.filter((x) => x.id !== r.id)),
+      () => setReqs(prev),
+      () => api.decline(r.id, reason, message),
+      isBrand(r) ? `Request declined · ${r.name} has been notified` : `Request declined · ${r.name.split(' ')[0]} is refunded ${inr(r.price)}`,
+      () => [r.id],
+    );
   };
   const cancelUp = (u: Up) => {
     const prev = ups;
-    setUps(ups.filter((x) => x.id !== u.id));
     setMenu(null);
-    toast.show({ text: `Call cancelled · ${u.name.split(' ')[0]} is refunded ${inr(u.price)}`, undo: () => setUps(prev) });
+    run(
+      () => setUps(ups.filter((x) => x.id !== u.id)),
+      () => setUps(prev),
+      () => api.cancel(u.id),
+      isBrand(u) ? `Call cancelled · ${u.name} has been notified` : `Call cancelled · ${u.name.split(' ')[0]} is refunded ${inr(u.price)}`,
+      () => [u.id],
+    );
   };
   const cancelAll = () => {
     const prev = ups;
-    setUps([]);
     setMenu(null);
-    toast.show({ text: 'All upcoming calls cancelled · Fans are refunded', undo: () => setUps(prev) });
+    run(
+      () => setUps(ups.filter((x) => (aud === 'brands') !== isBrand(x))),
+      () => setUps(prev),
+      () => api.cancelAll(aud),
+      aud === 'brands' ? 'All upcoming brand calls cancelled · Brands are notified' : 'All upcoming calls cancelled · Fans are refunded',
+    );
   };
 
-  const next = ups.filter((u) => !u.aud)[0];
-  const shownReqs = reqs.filter((r) => (aud === 'brands' ? r.aud === 'brands' : !r.aud));
-  const shownUps = ups.filter((u) => (aud === 'brands' ? u.aud === 'brands' : !u.aud));
+  const next = ups.filter((u) => !isBrand(u))[0];
+  const shownReqs = reqs.filter((r) => (aud === 'brands') === isBrand(r));
+  const shownUps = ups.filter((u) => (aud === 'brands') === isBrand(u));
 
   return (
     <Shell>
@@ -200,8 +219,10 @@ function BookingsLanding() {
               <span className="count">{shownReqs.length}</span>
               <span className="note">Unanswered requests expire after 48h, or 2h before the call</span>
             </div>
-            {shownReqs.length === 0 && (
-              <div className="req" style={{ alignItems: 'center', color: 'var(--text-secondary)', fontSize: 13 }}>You're all caught up — no requests waiting.</div>
+            {(loading || loadError || shownReqs.length === 0) && (
+              <div className="req" style={{ alignItems: 'center', color: 'var(--text-secondary)', fontSize: 13 }}>
+                {loading ? 'Loading requests…' : loadError ? <>{loadError} <button className="link-caret sm" onClick={() => { setLoading(true); load(); }}>Try again</button></> : 'You’re all caught up — no requests waiting.'}
+              </div>
             )}
             {shownReqs.map((r) => (
               <article key={r.id} className={'req' + (panel?.id === r.id ? ' selected' : '')}>
@@ -244,7 +265,7 @@ function BookingsLanding() {
               <span className="count">{shownUps.length}</span>
             </div>
             <div className="uplist">
-              {shownUps.length === 0 && <div className="uprow" style={{ fontSize: 13, color: 'var(--text-secondary)' }}>No upcoming calls.</div>}
+              {!loading && shownUps.length === 0 && <div className="uprow" style={{ fontSize: 13, color: 'var(--text-secondary)' }}>No upcoming calls.</div>}
               {shownUps.map((u) => (
                 <div className="uprow" key={u.id}>
                   <div className={'date' + (u.today ? ' today' : '')}><small>{u.day}</small><span>{u.date}</span></div>
@@ -252,7 +273,7 @@ function BookingsLanding() {
                     <Face who={u.who} />
                     <div style={{ minWidth: 0 }}>
                       <b>{u.name}</b>
-                      <div className="m"><KindIcon kind={u.kind} size={13} />{u.time} · {u.kind} · {u.mins} min{u.aud ? ' · Brand call' : ` · ${inr(u.price)}`}</div>
+                      <div className="m"><KindIcon kind={u.kind} size={13} />{u.time} · {u.kind} · {u.mins} min{isBrand(u) ? ' · Brand call' : ` · ${inr(u.price)}`}</div>
                     </div>
                   </div>
                   {u.today ? (
@@ -323,7 +344,7 @@ function BookingsLanding() {
       </div>
 
       {panel && <SidePanel r={panel} onClose={() => setPanel(null)} onAccept={() => accept(panel)} onDecline={() => setDeclining(panel)} />}
-      {declining && <DeclineModal r={declining} onClose={() => setDeclining(null)} onConfirm={() => decline(declining)} />}
+      {declining && <DeclineModal r={declining} onClose={() => setDeclining(null)} onConfirm={(reason, message) => decline(declining, reason, message)} />}
       <Toast msg={toast.msg} onDone={toast.clear} />
     </Shell>
   );
@@ -349,7 +370,7 @@ function SidePanel({ r, onClose, onAccept, onDecline }: { r: Req; onClose: () =>
           <span className="av">{r.name[0]}</span>
           <div>
             <h3>{r.name}</h3>
-            <p className="sub">{r.handle} · {r.aud ? `On Creators.app since ${r.since}` : `Fan since ${r.since}`}</p>
+            <p className="sub">{r.handle} · {isBrand(r) ? `On Creators.app since ${r.since}` : `Fan since ${r.since}`}</p>
             <div className="chips">
               <span className="chip soft">{r.history}</span>
               <span className="chip amber"><Clock size={11} />{r.respond}</span>
@@ -371,7 +392,7 @@ function SidePanel({ r, onClose, onAccept, onDecline }: { r: Req; onClose: () =>
           </div>
           <div className="ps-item">
             <span className="ic"><CreditCard size={14} /></span>
-            {r.aud ? <div><small>Budget</small><b>{r.priceLabel}</b><span>Shared by the brand. Final rate is agreed on the call.</span></div> : <div><small>Payment</small><b>{inr(r.price)} paid</b><span>Held safely until you accept. Refunded to {first} automatically if you decline.</span></div>}
+            {isBrand(r) ? <div><small>Budget</small><b>{r.priceLabel}</b><span>Shared by the brand. Final rate is agreed on the call.</span></div> : <div><small>Payment</small><b>{inr(r.price)} paid</b><span>Held safely until you accept. Refunded to {first} automatically if you decline.</span></div>}
           </div>
           <div className="ps-msg">
             <small>Message from {first}</small>
@@ -389,7 +410,7 @@ function SidePanel({ r, onClose, onAccept, onDecline }: { r: Req; onClose: () =>
 
 /* C36 — Decline modal */
 const REASONS = ['I’m not available then', 'Not something I offer', 'Fully booked this week', 'Other'];
-function DeclineModal({ r, onClose, onConfirm }: { r: Req; onClose: () => void; onConfirm: () => void }) {
+function DeclineModal({ r, onClose, onConfirm }: { r: Req; onClose: () => void; onConfirm: (reason: string, message: string) => void }) {
   useEsc(onClose);
   const first = r.name.split(' ')[0];
   const [reason, setReason] = useState(REASONS[0]);
@@ -417,10 +438,10 @@ function DeclineModal({ r, onClose, onConfirm }: { r: Req; onClose: () => void; 
           <span className={'cbox' + (sendLink ? ' on' : '')}>{sendLink && <Check size={12} weight="bold" />}</span>
           <span>Send my booking link so {first} can pick another time<small>They’ll see your open times for the next 30 days.</small></span>
         </button>
-        <div className="info-bar"><CreditCard size={14} />{r.aud ? `${first} will be notified. The slot opens up for others.` : `${first} gets ${r.who === 'rohan' ? 'his' : 'her'} ${inr(r.price)} back automatically. The slot opens up for others.`}</div>
+        <div className="info-bar"><CreditCard size={14} />{isBrand(r) ? `${first} will be notified. The slot opens up for others.` : `${first} gets ${r.who === 'rohan' ? 'his' : 'her'} ${inr(r.price)} back automatically. The slot opens up for others.`}</div>
         <div className="m-actions">
           <button className="btn btn-outline" onClick={onClose}>Cancel</button>
-          <button className="btn btn-danger" onClick={onConfirm}>Decline request</button>
+          <button className="btn btn-danger" onClick={() => onConfirm(reason, msg)}>Decline request</button>
         </div>
       </div>
     </div>

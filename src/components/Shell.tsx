@@ -1,7 +1,7 @@
 import { createContext, useContext, useEffect, useState, type ReactNode } from 'react';
-import { NavLink } from 'react-router-dom';
+import { NavLink, useNavigate } from 'react-router-dom';
 import {
-  BookOpen, Calendar, CaretDown, CaretRight, CaretUp, ChartBar, ChatCircleDots, CheckCircle, Handshake, House, Images, Lightning, Wallet,
+  BookOpen, Calendar, CaretDown, CaretRight, CaretUp, ChartBar, ChatCircleDots, CheckCircle, Handshake, House, Images, Lightning, SignOut, Wallet,
 } from '@phosphor-icons/react';
 import { useStore } from '../store';
 
@@ -34,8 +34,12 @@ function GuardedLink({ to, className, children, style }: { to: string; className
 }
 
 export function Sidebar() {
-  const { s } = useStore();
+  const { s, logout } = useStore();
+  const nav = useNavigate();
+  const [menu, setMenu] = useState(false);
   const user = s.username || 'aanya';
+  const fullName = `${s.firstName} ${s.lastName}`.trim() || 'Creator';
+  const contact = s.user?.email || s.user?.phone || '';
   return (
     <aside className="sidebar">
       <div className="sb-brand"><i />Creators.app</div>
@@ -66,13 +70,20 @@ export function Sidebar() {
         <Item icon={<BookOpen size={16} />} label="Learn & Earn" />
       </div>
       <div className="sb-spacer" />
-      <div className="sb-account">
-        <span className="av-dark">KD</span>
-        <div className="who">
-          <b>Karina Dang</b>
-          <span>karinadang.design@gmail.com</span>
-        </div>
-        <span className="carets"><CaretUp size={16} /><CaretDown size={16} /></span>
+      <div style={{ position: 'relative' }}>
+        {menu && (
+          <div className="menu" role="menu" style={{ bottom: 70, top: 'auto', left: 0, right: 0 }}>
+            <button role="menuitem" className="danger" onClick={async () => { await logout(); nav('/signin'); }}><SignOut size={14} /> Log out</button>
+          </div>
+        )}
+        <button className="sb-account" style={{ width: '100%', textAlign: 'left' }} onClick={() => setMenu(!menu)} aria-haspopup="menu" aria-expanded={menu}>
+          <span className="av-dark">{initials(s.firstName, s.lastName, 'C')}</span>
+          <div className="who">
+            <b>{fullName}</b>
+            <span>{contact}</span>
+          </div>
+          <span className="carets"><CaretUp size={16} /><CaretDown size={16} /></span>
+        </button>
       </div>
     </aside>
   );

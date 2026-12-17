@@ -8,7 +8,7 @@ import '@fontsource-variable/figtree';
 import '@fontsource-variable/dm-sans';
 import '@fontsource-variable/urbanist';
 import './styles.css';
-import { StoreProvider } from './store';
+import { RequireAuth, StoreProvider } from './store';
 import Landing from './pages/Landing';
 import { CreatePassword, EnterPassword, ResetPassword, ResetSent, SignInEmail, SignInPhone, VerifyOtp } from './pages/Auth';
 import Profile from './pages/Profile';
@@ -30,11 +30,11 @@ ReactDOM.createRoot(document.getElementById('root')!).render(
           <Route path="/signin/verify" element={<VerifyOtp />} />
           <Route path="/signin/reset" element={<ResetPassword />} />
           <Route path="/signin/reset-sent" element={<ResetSent />} />
-          <Route path="/profile" element={<Profile />} />
-          <Route path="/website" element={<Website />} />
-          <Route path="/home" element={<Home />} />
-          <Route path="/bookings" element={<Bookings />} />
-          <Route path="/bookings/availability" element={<Availability />} />
+          <Route path="/profile" element={<RequireAuth><Profile /></RequireAuth>} />
+          <Route path="/website" element={<RequireAuth><Website /></RequireAuth>} />
+          <Route path="/home" element={<RequireAuth><Home /></RequireAuth>} />
+          <Route path="/bookings" element={<RequireAuth><Bookings /></RequireAuth>} />
+          <Route path="/bookings/availability" element={<RequireAuth><Availability /></RequireAuth>} />
           <Route path="*" element={<Navigate to="/" replace />} />
         </Routes>
       </BrowserRouter>

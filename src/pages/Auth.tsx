@@ -1,16 +1,26 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
-import { useNavigate } from 'react-router-dom';
+import { useNavigate, useSearchParams } from 'react-router-dom';
 import { ArrowLeft, DeviceMobile, EnvelopeSimple, Eye, EyeSlash, WarningCircle } from '@phosphor-icons/react';
 import { LandingContent } from './Landing';
-import { useStore } from '../store';
-
-/* Demo data (documented in README) */
-export const EXISTING_EMAILS = ['aanya@example.com'];
-export const DEMO_PASSWORD = 'Creator@123';
-export const DEMO_OTP = '482916';
+import { nextStepFor, useStore } from '../store';
+import { api, type User } from '../api';
 
 const emailOk = (v: string) => /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(v.trim());
 const strongPw = (v: string) => v.length >= 8 && /[A-Za-z]/.test(v) && /\d/.test(v) && /[^A-Za-z0-9]/.test(v);
+
+/* After a successful sign-in: go back to the page that asked for it, or to the next onboarding step. */
+const NEXT_KEY = 'creators-app-next';
+function useFinishAuth() {
+  const nav = useNavigate();
+  const { setUser } = useStore();
+  return (user: User) => {
+    setUser(user);
+    let next = '';
+    try { next = sessionStorage.getItem(NEXT_KEY) || ''; sessionStorage.removeItem(NEXT_KEY); } catch { /* ignore */ }
+    nav(user.profileComplete && next.startsWith('/') ? next : nextStepFor(user), { replace: true });
+  };
+}
+const errMsg = (e: unknown) => (e instanceof Error ? e.message : 'Something went wrong. Please try again.');
 
 export function AuthLayout({ children, heavy }: { children: ReactNode; heavy?: boolean }) {
   return (
@@ -47,19 +57,35 @@ function Welcome() {
 export function SignInEmail() {
   const nav = useNavigate();
   const { s, set } = useStore();
+  const [params] = useSearchParams();
+  const finish = useFinishAuth();
   const [email, setEmail] = useState(s.email);
   const [error, setError] = useState('');
+  const [busy, setBusy] = useState(false);
 
-  const submit = (e: React.FormEvent) => {
+  useEffect(() => {
+    const next = params.get('next');
+    if (next) try { sessionStorage.setItem(NEXT_KEY, next); } catch { /* ignore */ }
+  }, [params]);
+
+  const submit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (!emailOk(email)) return setError('Please enter a valid email address.');
     const v = email.trim().toLowerCase();
-    set({ email: v });
-    nav(EXISTING_EMAILS.includes(v) ? '/signin/password' : '/signin/create-password');
+    setBusy(true);
+    try {
+      const { exists } = await api.checkEmail(v);
+      set({ email: v });
+      nav(exists ? '/signin/password' : '/signin/create-password');
+    } catch (err) {
+      setError(errMsg(err));
+    } finally {
+      setBusy(false);
+    }
   };
-  const social = () => {
-    set({ email: 'aanya@example.com' });
-    nav('/profile');
+  const social = async (provider: 'google' | 'apple') => {
+    setBusy(true);
+    try { finish((await api.social(provider)).user); } catch (err) { setError(errMsg(err)); setBusy(false); }
   };
 
   return (
@@ -82,14 +108,14 @@ export function SignInEmail() {
             </div>
             {error && <FieldError>{error}</FieldError>}
           </div>
-          <button className="btn-primary" type="submit" disabled={!email.trim()}>Continue with Email</button>
+          <button className="btn-primary" type="submit" disabled={!email.trim() || busy}>Continue with Email</button>
         </div>
         <div className="auth-divider" />
         <div className="auth-section-b">
-          <button type="button" className="btn-social" onClick={social}>
+          <button type="button" className="btn-social" onClick={() => social('google')} disabled={busy}>
             <img src="/assets/google.svg" alt="" /> Sign in with Google
           </button>
-          <button type="button" className="btn-social" onClick={social}>
+          <button type="button" className="btn-social" onClick={() => social('apple')} disabled={busy}>
             <img src="/assets/apple.svg" alt="" /> Sign in with Apple
           </button>
         </div>
@@ -109,11 +135,19 @@ export function SignInPhone() {
   const { set } = useStore();
   const [digits, setDigits] = useState('');
   const [error, setError] = useState('');
-  const submit = (e: React.FormEvent) => {
+  const [busy, setBusy] = useState(false);
+  const submit = async (e: React.FormEvent) => {
     e.preventDefault();
     if (digits.length !== 10) return setError('Please enter a valid 10-digit mobile number.');
-    set({ phone: `+91 ${formatPhone(digits)}` });
-    nav('/signin/verify');
+    setBusy(true);
+    try {
+      const { phone } = await api.sendOtp(digits);
+      set({ phone });
+      nav('/signin/verify');
+    } catch (err) {
+      setError(errMsg(err));
+      setBusy(false);
+    }
   };
   return (
     <AuthLayout>
@@ -142,7 +176,7 @@ export function SignInPhone() {
             </div>
             {error && <FieldError>{error}</FieldError>}
           </div>
-          <button className="btn-primary" type="submit" disabled={digits.length === 0}>Send Code</button>
+          <button className="btn-primary" type="submit" disabled={digits.length === 0 || busy}>Send Code</button>
         </div>
       </form>
     </AuthLayout>
@@ -192,13 +226,15 @@ function PasswordInput({ value, onChange, placeholder, error, id }: { value: str
 export function EnterPassword() {
   const nav = useNavigate();
   const { s } = useStore();
+  const finish = useFinishAuth();
   const email = s.email || 'aanya@example.com';
   const [pw, setPw] = useState('');
-  const [error, setError] = useState(false);
-  const submit = (e: React.FormEvent) => {
+  const [error, setError] = useState('');
+  const [busy, setBusy] = useState(false);
+  const submit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (pw !== DEMO_PASSWORD) return setError(true);
-    nav('/bookings');
+    setBusy(true);
+    try { finish((await api.login(email, pw)).user); } catch (err) { setError(errMsg(err)); setBusy(false); }
   };
   return (
     <StepCard onBack={() => nav('/signin')} onSubmit={submit}>
@@ -206,11 +242,11 @@ export function EnterPassword() {
       <h2 className="step-title first">Enter your password</h2>
       <p className="step-sub">Welcome back! Enter your password to continue.</p>
       <div className="field" style={{ marginTop: 24 }}>
-        <PasswordInput id="password" value={pw} onChange={(v) => { setPw(v); setError(false); }} placeholder="Enter your password" error={error} />
-        {error && <FieldError>Incorrect password. Try again or reset it.</FieldError>}
+        <PasswordInput id="password" value={pw} onChange={(v) => { setPw(v); setError(''); }} placeholder="Enter your password" error={!!error} />
+        {error && <FieldError>{error}</FieldError>}
       </div>
       <button type="button" className="forgot" onClick={() => nav('/signin/reset')}>Forgot password?</button>
-      <button className="btn-primary" type="submit" disabled={!pw} style={{ marginTop: 24 }}>Log In</button>
+      <button className="btn-primary" type="submit" disabled={!pw || busy} style={{ marginTop: 24 }}>Log In</button>
     </StepCard>
   );
 }
@@ -219,13 +255,16 @@ export function EnterPassword() {
 export function CreatePassword() {
   const nav = useNavigate();
   const { s } = useStore();
+  const finish = useFinishAuth();
   const email = s.email || 'new.creator@example.com';
   const [pw, setPw] = useState('');
-  const [error, setError] = useState(false);
-  const submit = (e: React.FormEvent) => {
+  const [error, setError] = useState('');
+  const [busy, setBusy] = useState(false);
+  const submit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (!strongPw(pw)) return setError(true);
-    nav('/profile');
+    if (!strongPw(pw)) return setError('Password must be 8+ characters and include a letter, a number, and a symbol.');
+    setBusy(true);
+    try { finish((await api.signup(email, pw)).user); } catch (err) { setError(errMsg(err)); setBusy(false); }
   };
   return (
     <StepCard onBack={() => nav('/signin')} onSubmit={submit}>
@@ -233,12 +272,12 @@ export function CreatePassword() {
       <h2 className="step-title first">Create a password</h2>
       <p className="step-sub">You're creating a new Creators.app account.</p>
       <div className="field" style={{ marginTop: 24 }}>
-        <PasswordInput id="new-password" value={pw} onChange={(v) => { setPw(v); setError(false); }} placeholder="Create a password" error={error} />
+        <PasswordInput id="new-password" value={pw} onChange={(v) => { setPw(v); setError(''); }} placeholder="Create a password" error={!!error} />
         {error
-          ? <FieldError>Password must be 8+ characters and include a letter, a number, and a symbol.</FieldError>
+          ? <FieldError>{error}</FieldError>
           : <p className="field-help" style={{ fontSize: 12 }}>Use 8+ characters with a mix of letters, numbers &amp; symbols.</p>}
       </div>
-      <button className="btn-primary" type="submit" disabled={!pw || error} style={{ marginTop: 24 }}>Create Account</button>
+      <button className="btn-primary" type="submit" disabled={!pw || !!error || busy} style={{ marginTop: 24 }}>Create Account</button>
     </StepCard>
   );
 }
@@ -247,9 +286,11 @@ export function CreatePassword() {
 export function VerifyOtp() {
   const nav = useNavigate();
   const { s } = useStore();
+  const finish = useFinishAuth();
   const phone = s.phone || '+91 98765 43210';
   const [code, setCode] = useState<string[]>(Array(6).fill(''));
-  const [error, setError] = useState(false);
+  const [error, setError] = useState('');
+  const [busy, setBusy] = useState(false);
   const [secs, setSecs] = useState(30);
   const refs = useRef<(HTMLInputElement | null)[]>([]);
 
@@ -262,19 +303,19 @@ export function VerifyOtp() {
   const put = (i: number, v: string) => {
     const digits = v.replace(/\D/g, '');
     if (!digits) {
-      const next = [...code]; next[i] = ''; setCode(next); setError(false); return;
+      const next = [...code]; next[i] = ''; setCode(next); setError(''); return;
     }
     const next = [...code];
     digits.split('').slice(0, 6 - i).forEach((d, k) => { next[i + k] = d; });
     setCode(next);
-    setError(false);
+    setError('');
     refs.current[Math.min(i + digits.length, 5)]?.focus();
   };
   const full = code.every(Boolean);
-  const submit = (e: React.FormEvent) => {
+  const submit = async (e: React.FormEvent) => {
     e.preventDefault();
-    if (code.join('') !== DEMO_OTP) return setError(true);
-    nav('/profile');
+    setBusy(true);
+    try { finish((await api.verifyOtp(phone, code.join(''))).user); } catch (err) { setError(errMsg(err)); setBusy(false); }
   };
   return (
     <StepCard onBack={() => nav('/signin/phone')} onSubmit={submit}>
@@ -292,14 +333,14 @@ export function VerifyOtp() {
           />
         ))}
       </div>
-      {error && <div style={{ marginTop: 16 }}><FieldError>That code didn't match. Try again.</FieldError></div>}
+      {error && <div style={{ marginTop: 16 }}><FieldError>{error}</FieldError></div>}
       <p className="resend">
         Didn't get a code?{' '}
         {secs > 0
           ? <b>Resend in 00:{secs.toString().padStart(2, '0')}</b>
-          : <button type="button" onClick={() => { setSecs(30); setCode(Array(6).fill('')); setError(false); }}>Resend code</button>}
+          : <button type="button" onClick={() => { api.sendOtp(phone).catch(() => undefined); setSecs(30); setCode(Array(6).fill('')); setError(''); }}>Resend code</button>}
       </p>
-      <button className="btn-primary" type="submit" disabled={!full} style={{ marginTop: 24 }}>Verify</button>
+      <button className="btn-primary" type="submit" disabled={!full || busy} style={{ marginTop: 24 }}>Verify</button>
     </StepCard>
   );
 }
@@ -308,12 +349,21 @@ export function VerifyOtp() {
 export function ResetPassword() {
   const nav = useNavigate();
   const { s } = useStore();
+  const email = s.email || 'aanya@example.com';
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const submit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    setBusy(true);
+    try { await api.resetPassword(email); nav('/signin/reset-sent'); } catch (err) { setError(errMsg(err)); setBusy(false); }
+  };
   return (
-    <StepCard onBack={() => nav('/signin/password')} onSubmit={(e) => { e.preventDefault(); nav('/signin/reset-sent'); }}>
-      <div style={{ marginTop: 18 }}><IdentityPill value={s.email || 'aanya@example.com'} /></div>
+    <StepCard onBack={() => nav('/signin/password')} onSubmit={submit}>
+      <div style={{ marginTop: 18 }}><IdentityPill value={email} /></div>
       <h2 className="step-title first">Reset your password</h2>
       <p className="step-sub">We'll send a reset link to the email above.</p>
-      <button className="btn-primary" type="submit" style={{ marginTop: 24 }}>Send Reset Link</button>
+      {error && <div style={{ marginTop: 16 }}><FieldError>{error}</FieldError></div>}
+      <button className="btn-primary" type="submit" disabled={busy} style={{ marginTop: 24 }}>Send Reset Link</button>
     </StepCard>
   );
 }
@@ -330,7 +380,7 @@ export function ResetSent() {
       <p className="step-sub">We've sent a password reset link to {email}.</p>
       <button className="btn-primary" type="button" style={{ marginTop: 24 }} onClick={() => nav('/signin/password')}>Back to Log In</button>
       <p className="resend-link" style={{ marginTop: 20 }}>
-        {resent ? 'Link sent again.' : <>Didn't get it? <button type="button" onClick={() => setResent(true)}>Resend link</button></>}
+        {resent ? 'Link sent again.' : <>Didn't get it? <button type="button" onClick={() => { api.resetPassword(email).catch(() => undefined); setResent(true); }}>Resend link</button></>}
       </p>
     </StepCard>
   );

@@ -5,6 +5,7 @@ import {
 } from '@phosphor-icons/react';
 import { Shell, Toast, useToast } from '../components/Shell';
 import { DAYS, fmtRange, fmtTime, useStore, type Override, type Range, type Week } from '../store';
+import { api, type AvailabilityData, type Pricing as PricingT, type Rules } from '../api';
 
 const RULE_OPTS = {
   breakBetween: ['No break', '5 min', '10 min', '15 min', '30 min'],
@@ -27,32 +28,70 @@ function useOutside<T extends HTMLElement>(fn: () => void) {
 const sameRanges = (a: Range[], b: Range[]) => a.length === b.length && a.every((r, i) => r.start === b[i].start && r.end === b[i].end);
 
 export default function Availability() {
+  const [data, setData] = useState<AvailabilityData | null>(null);
+  const [error, setError] = useState('');
+  const load = useCallback(() => {
+    setError('');
+    api.availability().then(setData).catch((e) => setError(e instanceof Error ? e.message : 'Could not load availability.'));
+  }, []);
+  useEffect(() => { load(); }, [load]);
+  if (!data) {
+    return (
+      <Shell>
+        <p style={{ fontSize: 14, color: 'var(--text-secondary)' }}>
+          {error ? <>{error} <button className="link-caret sm" onClick={load}>Try again</button></> : 'Loading availability…'}
+        </p>
+      </Shell>
+    );
+  }
+  return <AvailabilityEditor initial={data} />;
+}
+
+function AvailabilityEditor({ initial }: { initial: AvailabilityData }) {
   const nav = useNavigate();
-  const { s, set } = useStore();
-  const [week, setWeek] = useState<Week>(s.week);
-  const [saved, setSaved] = useState<Week>(s.week);
+  const { s, patchUser } = useStore();
+  const [week, setWeek] = useState<Week>(initial.week);
+  const [saved, setSaved] = useState<Week>(initial.week);
+  const [savedPricing, setSavedPricing] = useState<PricingT>(initial.pricing);
+  const [overrides, setOverrides] = useState<Override[]>(initial.overrides);
+  const [rules, setRules] = useState<Rules>(initial.rules);
   const [tab, setTab] = useState<'availability' | 'pricing'>('availability');
   const [saving, setSaving] = useState(false);
   const [editing, setEditing] = useState<number | null>(null);
   const [copyFrom, setCopyFrom] = useState<number | null>(null);
   const [confirm, setConfirm] = useState<null | { kind: 'leave' | 'tab'; to?: string }>(null);
   const [addDays, setAddDays] = useState(false);
-  const [tz, setTz] = useState(TIMEZONES[0]);
+  const [tz, setTz] = useState(initial.timezone || TIMEZONES[0]);
   const [tzOpen, setTzOpen] = useState(false);
-  const [pricing, setPricing] = useState(s.pricing);
+  const [pricing, setPricing] = useState<PricingT>(initial.pricing);
   const toast = useToast();
 
-  const dirty = JSON.stringify(week) !== JSON.stringify(saved) || JSON.stringify(pricing) !== JSON.stringify(s.pricing);
+  const dirty = JSON.stringify(week) !== JSON.stringify(saved) || JSON.stringify(pricing) !== JSON.stringify(savedPricing);
 
-  const save = (after?: () => void) => {
+  const save = async (after?: () => void) => {
     setSaving(true);
-    setTimeout(() => {
-      set({ week, pricing, bookingsSetUp: true });
+    try {
+      await api.saveAvailability({ week, pricing, timezone: tz, markSetUp: true });
+      patchUser({ bookingsSetUp: true });
       setSaved(week);
-      setSaving(false);
+      setSavedPricing(pricing);
       toast.show({ text: 'Availability saved · Your booked calls stay as they are' });
       after?.();
-    }, 900);
+    } catch (e) {
+      toast.show({ text: e instanceof Error ? e.message : 'Could not save. Please try again.' });
+    } finally {
+      setSaving(false);
+    }
+  };
+  const saveRules = (next: Rules) => {
+    const prev = rules;
+    setRules(next);
+    api.saveAvailability({ rules: next }).catch((e) => { setRules(prev); toast.show({ text: e instanceof Error ? e.message : 'Could not save.' }); });
+  };
+  const removeOverride = (o: Override) => {
+    const prev = overrides;
+    setOverrides(overrides.filter((x) => x.id !== o.id));
+    api.removeUnavailable(o.id).catch((e) => { setOverrides(prev); toast.show({ text: e instanceof Error ? e.message : 'Could not remove.' }); });
   };
 
   const updateDay = (i: number, d: Partial<Week[number]>) => setWeek(week.map((x, k) => (k === i ? { ...x, ...d } : x)));
@@ -170,11 +209,11 @@ export default function Availability() {
             <section className="card rcard">
               <h3>Unavailable days</h3>
               <p className="d">No one can book you on these days. If your AI agent is on, it still takes brand calls.</p>
-              {s.overrides.map((o) => (
+              {overrides.map((o) => (
                 <div className="override" key={o.id}>
                   <div className="dt"><small>{o.month}</small><span>{o.label}</span></div>
                   <div className="t"><b>{o.title}</b><span>{o.detail}</span></div>
-                  <button className="rm" aria-label={`Remove ${o.title}`} onClick={() => set({ overrides: s.overrides.filter((x) => x.id !== o.id) })}><X size={12} /></button>
+                  <button className="rm" aria-label={`Remove ${o.title}`} onClick={() => removeOverride(o)}><X size={12} /></button>
                 </div>
               ))}
               <button className="btn btn-outline btn-block" onClick={() => setAddDays(true)}>Add unavailable days</button>
@@ -183,10 +222,10 @@ export default function Availability() {
             <section className="card rcard" style={{ gap: 14 }}>
               <h3>Booking rules</h3>
               <p className="d">Recommended settings — most creators keep these.</p>
-              <RuleSelect label="Break between calls" k="breakBetween" />
-              <RuleSelect label="Notice before a booking" k="notice" />
-              <RuleSelect label="Book up to" k="ahead" />
-              <button className="reset" onClick={() => set({ rules: RECOMMENDED })}>Reset to recommended</button>
+              <RuleSelect label="Break between calls" k="breakBetween" rules={rules} onChange={saveRules} />
+              <RuleSelect label="Notice before a booking" k="notice" rules={rules} onChange={saveRules} />
+              <RuleSelect label="Book up to" k="ahead" rules={rules} onChange={saveRules} />
+              <button className="reset" onClick={() => saveRules(RECOMMENDED)}>Reset to recommended</button>
             </section>
 
             <section className="card rcard" style={{ gap: 10 }}>
@@ -217,7 +256,7 @@ export default function Availability() {
               : 'You changed your weekly hours. Save them before you switch to Pricing, or they’ll be lost.'}</p>
             <div className="row">
               <button className="btn btn-outline" onClick={() => {
-                setWeek(saved); setPricing(s.pricing); setConfirm(null);
+                setWeek(saved); setPricing(savedPricing); setConfirm(null);
                 confirm.kind === 'leave' ? nav(confirm.to ?? '/bookings') : setTab('pricing');
               }}>Discard</button>
               <button className="btn btn-dark" onClick={() => {
@@ -232,9 +271,14 @@ export default function Availability() {
 
       {addDays && (
         <UnavailableModal
-          existing={s.overrides}
+          existing={overrides}
           onClose={() => setAddDays(false)}
-          onAdd={(o) => { set({ overrides: [...s.overrides, o] }); setAddDays(false); toast.show({ text: `${o.label} ${o.month.toLowerCase()} marked unavailable` }); }}
+          onAdd={async (start, end, title) => {
+            const { override: o } = await api.addUnavailable(start, end, title);
+            setOverrides([...overrides, o].sort((a, b) => a.start.localeCompare(b.start)));
+            setAddDays(false);
+            toast.show({ text: `${o.month.charAt(0)}${o.month.slice(1).toLowerCase()} ${o.label} marked unavailable` });
+          }}
         />
       )}
       <Toast msg={toast.msg} onDone={toast.clear} />
@@ -242,19 +286,18 @@ export default function Availability() {
   );
 }
 
-function RuleSelect({ label, k }: { label: string; k: keyof typeof RULE_OPTS }) {
-  const { s, set } = useStore();
+function RuleSelect({ label, k, rules, onChange }: { label: string; k: keyof typeof RULE_OPTS; rules: Rules; onChange: (r: Rules) => void }) {
   const [open, setOpen] = useState(false);
   const ref = useOutside<HTMLDivElement>(useCallback(() => setOpen(false), []));
   return (
     <div className="rule" ref={ref}>
       <span>{label}</span>
-      <button className="select" onClick={() => setOpen(!open)} aria-haspopup="listbox" aria-expanded={open}>{s.rules[k]}<CaretDown size={11} /></button>
+      <button className="select" onClick={() => setOpen(!open)} aria-haspopup="listbox" aria-expanded={open}>{rules[k]}<CaretDown size={11} /></button>
       {open && (
         <div className="pop sel-pop" role="listbox">
           {RULE_OPTS[k].map((o) => (
-            <button key={o} role="option" aria-selected={o === s.rules[k]} onClick={() => { set({ rules: { ...s.rules, [k]: o } }); setOpen(false); }}>
-              {o}{o === s.rules[k] && <Check size={12} />}
+            <button key={o} role="option" aria-selected={o === rules[k]} onClick={() => { onChange({ ...rules, [k]: o }); setOpen(false); }}>
+              {o}{o === rules[k] && <Check size={12} />}
             </button>
           ))}
         </div>
@@ -351,7 +394,9 @@ const BOOKED = [
   { day: 22, name: 'Mamaearth', detail: 'Thu, Oct 22 · 2:00 PM · Video' },
 ];
 const MONTHS = ['January', 'February', 'March', 'April', 'May', 'June', 'July', 'August', 'September', 'October', 'November', 'December'];
-function UnavailableModal({ existing, onAdd, onClose }: { existing: Override[]; onAdd: (o: Override) => void; onClose: () => void }) {
+function UnavailableModal({ existing, onAdd, onClose }: { existing: Override[]; onAdd: (start: string, end: string, title: string) => Promise<void>; onClose: () => void }) {
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState('');
   const [month, setMonth] = useState(9); // October
   const year = 2026;
   const today = { m: 9, d: 12 };
@@ -366,7 +411,8 @@ function UnavailableModal({ existing, onAdd, onClose }: { existing: Override[]; 
 
   const days = new Date(year, month + 1, 0).getDate();
   const lead = (new Date(year, month, 1).getDay() + 6) % 7; // Monday-first
-  const blocked = (d: number) => month === 9 && existing.some((o) => o.month === 'OCT' && (() => { const [a, b] = o.label.split('–').map(Number); return d >= a && d <= (b || a); })());
+  const iso = (d: number) => `${year}-${String(month + 1).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
+  const blocked = (d: number) => existing.some((o) => iso(d) >= o.start && iso(d) <= o.end);
   const past = (d: number) => month < today.m || (month === today.m && d < today.d);
   const pick = (d: number) => {
     if (start === null || end !== null) { setStart(d); setEnd(null); return; }
@@ -401,8 +447,8 @@ function UnavailableModal({ existing, onAdd, onClose }: { existing: Override[]; 
               return <div key={d} className={cls}><button onClick={() => pick(d)} aria-pressed={inR}>{d}</button></div>;
             })}
           </div>
-          {month === 9 && existing.filter((o) => o.month === 'OCT').map((o) => (
-            <p key={o.id} className="note">Oct {o.label} is already unavailable ({o.title})</p>
+          {existing.filter((o) => o.month === MONTHS[month].slice(0, 3).toUpperCase()).map((o) => (
+            <p key={o.id} className="note">{MONTHS[month].slice(0, 3)} {o.label} is already unavailable ({o.title})</p>
           ))}
         </div>
         {count > 0 && lo !== null && hi !== null && (
@@ -417,11 +463,14 @@ function UnavailableModal({ existing, onAdd, onClose }: { existing: Override[]; 
             <p>These calls stay booked. If you can’t make one, cancel it from Upcoming — they’ll get your booking link to pick another time.</p>
           </div>
         )}
+        {err && <div className="field-error" role="alert" style={{ marginTop: 12 }}>{err}</div>}
         <div className="m-actions" style={{ marginTop: 18 }}>
           <button className="btn btn-outline" onClick={onClose}>Cancel</button>
-          <button className="btn btn-dark" disabled={!count} onClick={() => lo !== null && hi !== null && onAdd({
-            id: 'o' + Date.now(), month: mon, label: lo === hi ? `${lo}` : `${lo}–${hi}`, title: note.trim() || 'Unavailable', detail: 'Unavailable all day',
-          })}>Add unavailable days</button>
+          <button className="btn btn-dark" disabled={!count || busy} onClick={async () => {
+            if (lo === null || hi === null) return;
+            setBusy(true); setErr('');
+            try { await onAdd(iso(lo), iso(hi), note.trim() || 'Unavailable'); } catch (e) { setErr(e instanceof Error ? e.message : 'Could not add these days.'); setBusy(false); }
+          }}>Add unavailable days</button>
         </div>
       </div>
     </div>

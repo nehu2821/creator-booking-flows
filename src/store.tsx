@@ -1,90 +1,107 @@
-import { createContext, useContext, useEffect, useState, type ReactNode } from 'react';
+import { createContext, useCallback, useContext, useEffect, useState, type ReactNode } from 'react';
+import { Navigate, useLocation } from 'react-router-dom';
+import { api, type Range, type User } from './api';
 
-export type Range = { start: number; end: number }; // minutes from midnight
-export type Week = { on: boolean; ranges: Range[] }[]; // Monday..Sunday
+export type { Range, Week, Override } from './api';
 
 export const DAYS = ['Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Friday', 'Saturday', 'Sunday'];
 
-export const DEFAULT_WEEK: Week = [
-  { on: true, ranges: [{ start: 600, end: 780 }, { start: 900, end: 1080 }] },
-  { on: true, ranges: [{ start: 600, end: 780 }, { start: 840, end: 1080 }] },
-  { on: true, ranges: [{ start: 600, end: 1080 }] },
-  { on: true, ranges: [{ start: 660, end: 780 }, { start: 840, end: 1080 }] },
-  { on: true, ranges: [{ start: 600, end: 960 }] },
-  { on: true, ranges: [{ start: 660, end: 840 }] },
-  { on: false, ranges: [] },
-];
-
-export type Override = { id: string; month: string; label: string; title: string; detail: string };
-
+/**
+ * App state. The server is the source of truth for the signed-in user;
+ * `email` / `phone` only hold what was typed during the sign-in steps.
+ */
 type State = {
   email: string;
   phone: string;
-  firstName: string;
-  lastName: string;
-  username: string;
-  photo: string | null;
-  bookingsSetUp: boolean;
-  week: Week;
-  overrides: Override[];
-  rules: { breakBetween: string; notice: string; ahead: string };
-  pricing: { videoOn: boolean; video: number; voiceOn: boolean; voice: number };
-  siteColor: string;
-  siteFont: string;
+  user: User | null;
+  authChecked: boolean;
 };
 
-const initial: State = {
-  email: '',
-  phone: '',
-  firstName: '',
-  lastName: '',
-  username: '',
-  photo: null,
-  bookingsSetUp: false,
-  week: DEFAULT_WEEK,
-  overrides: [{ id: 'o1', month: 'OCT', label: '15–18', title: 'Travelling', detail: 'Unavailable all day' }],
-  rules: { breakBetween: '15 min', notice: '24 hours', ahead: '30 days ahead' },
-  pricing: { videoOn: true, video: 1500, voiceOn: true, voice: 800 },
-  siteColor: 'Purple',
-  siteFont: 'Geist',
+type Ctx = {
+  s: State & {
+    firstName: string; lastName: string; username: string; photo: string | null;
+    siteColor: string; siteFont: string; bookingsSetUp: boolean;
+  };
+  set: (p: Partial<State>) => void;
+  setUser: (u: User | null) => void;
+  patchUser: (p: Partial<User>) => void;
+  refresh: () => Promise<User | null>;
+  logout: () => Promise<void>;
 };
 
-const KEY = 'creators-app-state-v1';
-
-const Ctx = createContext<{ s: State; set: (p: Partial<State>) => void; reset: () => void } | null>(null);
+const DRAFT_KEY = 'creators-app-draft';
+const StoreCtx = createContext<Ctx | null>(null);
 
 export function StoreProvider({ children }: { children: ReactNode }) {
-  const [s, setS] = useState<State>(() => {
-    try {
-      const raw = localStorage.getItem(KEY);
-      return raw ? { ...initial, ...JSON.parse(raw) } : initial;
-    } catch {
-      return initial;
-    }
+  const [st, setSt] = useState<State>(() => {
+    let draft = { email: '', phone: '' };
+    try { draft = { ...draft, ...JSON.parse(sessionStorage.getItem(DRAFT_KEY) || '{}') }; } catch { /* ignore */ }
+    return { ...draft, user: null, authChecked: false };
   });
+
   useEffect(() => {
+    try { sessionStorage.setItem(DRAFT_KEY, JSON.stringify({ email: st.email, phone: st.phone })); } catch { /* ignore */ }
+  }, [st.email, st.phone]);
+
+  const refresh = useCallback(async () => {
     try {
-      // photos can be large data URLs; skip persisting them if storage is full
-      localStorage.setItem(KEY, JSON.stringify(s));
+      const { user } = await api.me();
+      setSt((p) => ({ ...p, user, authChecked: true }));
+      return user;
     } catch {
-      try { localStorage.setItem(KEY, JSON.stringify({ ...s, photo: null })); } catch { /* ignore */ }
+      setSt((p) => ({ ...p, user: null, authChecked: true }));
+      return null;
     }
-  }, [s]);
-  return (
-    <Ctx.Provider value={{ s, set: (p) => setS((prev) => ({ ...prev, ...p })), reset: () => setS(initial) }}>
-      {children}
-    </Ctx.Provider>
-  );
+  }, []);
+
+  useEffect(() => { refresh(); }, [refresh]);
+
+  const u = st.user;
+  const value: Ctx = {
+    s: {
+      ...st,
+      firstName: u?.firstName ?? '',
+      lastName: u?.lastName ?? '',
+      username: u?.username ?? '',
+      photo: u?.photo ?? null,
+      siteColor: u?.siteColor ?? 'Purple',
+      siteFont: u?.siteFont ?? 'Geist',
+      bookingsSetUp: u?.bookingsSetUp ?? false,
+    },
+    set: (p) => setSt((prev) => ({ ...prev, ...p })),
+    setUser: (user) => setSt((prev) => ({ ...prev, user, authChecked: true })),
+    patchUser: (p) => setSt((prev) => (prev.user ? { ...prev, user: { ...prev.user, ...p } } : prev)),
+    refresh,
+    logout: async () => {
+      await api.logout().catch(() => undefined);
+      setSt((prev) => ({ ...prev, user: null, email: '', phone: '' }));
+    },
+  };
+  return <StoreCtx.Provider value={value}>{children}</StoreCtx.Provider>;
 }
 
 export function useStore() {
-  const c = useContext(Ctx);
+  const c = useContext(StoreCtx);
   if (!c) throw new Error('StoreProvider missing');
   return c;
 }
 
+/** Where a signed-in user should land next. */
+export function nextStepFor(user: User) {
+  return user.profileComplete ? '/bookings' : '/profile';
+}
+
+/** Gate for pages that need a session. Sends visitors to sign in and back afterwards. */
+export function RequireAuth({ children }: { children: ReactNode }) {
+  const { s } = useStore();
+  const loc = useLocation();
+  if (!s.authChecked) return <div style={{ minHeight: '100vh' }} aria-busy="true" />;
+  if (!s.user) return <Navigate to={`/signin?next=${encodeURIComponent(loc.pathname + loc.search)}`} replace />;
+  return <>{children}</>;
+}
+
 export function fmtTime(m: number, withPeriod = true) {
-  const h24 = Math.floor(m / 60);
+  const h24 = Math.floor(m / 60) % 24;
   const mm = m % 60;
   const p = h24 >= 12 ? 'PM' : 'AM';
   const h = h24 % 12 === 0 ? 12 : h24 % 12;
