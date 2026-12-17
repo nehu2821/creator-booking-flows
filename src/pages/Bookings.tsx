@@ -8,29 +8,40 @@ import { useStore } from '../store';
 
 type Req = {
   id: string; who: string; name: string; handle: string; history: string; kind: 'Video' | 'Voice'; mins: number; price: number;
-  when: string; whenShort: string; respond: string; conflict?: boolean; message: string; since: string;
+  when: string; whenShort: string; respond: string; conflict?: boolean; message: string; short: string; since: string;
+  aud?: 'brands'; priceLabel?: string;
 };
-type Up = { id: string; who: string; name: string; day: string; date: number; today?: boolean; time: string; kind: 'Video' | 'Voice'; mins: number; price: number };
+type Up = { aud?: 'brands'; id: string; who: string; name: string; day: string; date: number; today?: boolean; time: string; kind: 'Video' | 'Voice'; mins: number; price: number };
 
 const REQS: Req[] = [
   {
     id: 'r1', who: 'priya', name: 'Priya Sharma', handle: '@priya.wellness', history: 'First-time booking', kind: 'Video', mins: 30, price: 1500,
     when: 'Thu, Oct 8 · 4:00 – 4:30 PM', whenShort: 'Thu, Oct 8 · 4:00 PM', respond: 'Respond in 22h', conflict: true, since: 'Aug 2026',
     message: 'Excited to chat about my wellness routine — first time booking! I’d love tips on building a morning habit.',
+    short: 'Excited to chat about my wellness routine — first time booking!',
   },
   {
     id: 'r2', who: 'rohan', name: 'Rohan Mehta', handle: '@rohan.lifts', history: 'Booked 2 calls before', kind: 'Voice', mins: 15, price: 800,
     when: 'Fri, Oct 9 · 11:00 – 11:15 AM', whenShort: 'Fri, Oct 9 · 11:00 AM', respond: 'Respond in 40h', since: 'Mar 2026',
     message: 'Quick fitness Q&A, following up on your last reel.',
+    short: 'Quick fitness Q&A, following up on your last reel.',
+  },
+  {
+    id: 'b1', aud: 'brands', who: 'mamaearth', name: 'Mamaearth', handle: '@mamaearth.in', history: 'Brand · Skincare', kind: 'Video', mins: 30, price: 0,
+    priceLabel: '₹25k–40k budget', when: 'Mon, Oct 12 · 3:00 – 3:30 PM', whenShort: 'Mon, Oct 12 · 3:00 PM', respond: 'Respond in 30h', since: 'Oct 2026',
+    message: 'We’re planning a winter skincare campaign and would love to discuss a 3-reel collaboration with you.',
+    short: 'Winter skincare campaign — would love to discuss a 3-reel collab.',
   },
 ];
 const UPS: Up[] = [
   { id: 'u1', who: 'kabir', name: 'Kabir Singh', day: 'TODAY', date: 5, today: true, time: '4:00 – 4:30 PM', kind: 'Video', mins: 30, price: 1500 },
   { id: 'u2', who: 'ananya', name: 'Ananya Rao', day: 'WED', date: 7, time: '6:00 – 6:15 PM', kind: 'Voice', mins: 15, price: 800 },
+  { id: 'b2', aud: 'brands', who: 'zomato', name: 'Zomato', day: 'THU', date: 22, time: '2:00 – 2:30 PM', kind: 'Video', mins: 30, price: 0 },
   { id: 'u3', who: 'meera', name: 'Meera Iyer', day: 'SAT', date: 10, time: '12:00 – 12:30 PM', kind: 'Video', mins: 30, price: 1500 },
 ];
 
 const inr = (n: number) => '₹' + n.toLocaleString('en-IN');
+const priceOf = (r: { price: number; priceLabel?: string }) => r.priceLabel ?? inr(r.price);
 const KindIcon = ({ kind, size }: { kind: 'Video' | 'Voice'; size: number }) =>
   kind === 'Video' ? <VideoCamera size={size} /> : <Phone size={size} />;
 
@@ -100,6 +111,7 @@ function BookingsLanding() {
   const nav = useNavigate();
   const [params] = useSearchParams();
   const callState = params.get('call'); // demo: 'soon' (C48) | 'live' (C50)
+  const [aud, setAud] = useState<'fans' | 'brands'>('fans');
   const [reqs, setReqs] = useState(REQS);
   const [ups, setUps] = useState(UPS);
   const [panel, setPanel] = useState<Req | null>(null);
@@ -118,7 +130,7 @@ function BookingsLanding() {
     const prevR = reqs, prevU = ups;
     setReqs(reqs.filter((x) => x.id !== r.id));
     const [, d] = r.when.match(/Oct (\d+)/) ?? [];
-    const up: Up = { id: 'a' + r.id, who: r.who, name: r.name, day: r.when.slice(0, 3).toUpperCase(), date: +d, time: r.when.split('· ')[1], kind: r.kind, mins: r.mins, price: r.price };
+    const up: Up = { aud: r.aud, id: 'a' + r.id, who: r.who, name: r.name, day: r.when.slice(0, 3).toUpperCase(), date: +d, time: r.when.split('· ')[1], kind: r.kind, mins: r.mins, price: r.price };
     setUps([...ups, up].sort((a, b) => (a.today ? -1 : b.today ? 1 : a.date - b.date)));
     setPanel(null);
     toast.show({ text: `Request accepted · ${r.name.split(' ')[0]}'s call is booked`, undo: () => { setReqs(prevR); setUps(prevU); } });
@@ -128,7 +140,7 @@ function BookingsLanding() {
     setReqs(reqs.filter((x) => x.id !== r.id));
     setDeclining(null);
     setPanel(null);
-    toast.show({ text: `Request declined · ${r.name.split(' ')[0]} is refunded ${inr(r.price)}`, undo: () => setReqs(prev) });
+    toast.show({ text: r.aud ? `Request declined · ${r.name} has been notified` : `Request declined · ${r.name.split(' ')[0]} is refunded ${inr(r.price)}`, undo: () => setReqs(prev) });
   };
   const cancelUp = (u: Up) => {
     const prev = ups;
@@ -143,7 +155,9 @@ function BookingsLanding() {
     toast.show({ text: 'All upcoming calls cancelled · Fans are refunded', undo: () => setUps(prev) });
   };
 
-  const next = ups[0];
+  const next = ups.filter((u) => !u.aud)[0];
+  const shownReqs = reqs.filter((r) => (aud === 'brands' ? r.aud === 'brands' : !r.aud));
+  const shownUps = ups.filter((u) => (aud === 'brands' ? u.aud === 'brands' : !u.aud));
 
   return (
     <Shell>
@@ -172,20 +186,24 @@ function BookingsLanding() {
 
       <div className="body-cols">
         <div className="col-left">
-          <div className="past-row" style={{ marginBottom: -12 }}>
+          <div className="past-row" style={{ marginBottom: -12, justifyContent: 'space-between', alignItems: 'center' }}>
+            <div className="seg" role="tablist" aria-label="Requests from">
+              <button role="tab" aria-selected={aud === 'brands'} className={aud === 'brands' ? 'on' : ''} onClick={() => { setAud('brands'); setMenu(null); }}>Brands</button>
+              <button role="tab" aria-selected={aud === 'fans'} className={aud === 'fans' ? 'on' : ''} onClick={() => { setAud('fans'); setMenu(null); }}>Fans</button>
+            </div>
             <button className="link-caret">Past calls <CaretRight size={12} /></button>
           </div>
 
           <section className="sec">
             <div className="sec-head">
               <span className="cap">NEEDS YOUR RESPONSE</span>
-              <span className="count">{reqs.length}</span>
+              <span className="count">{shownReqs.length}</span>
               <span className="note">Unanswered requests expire after 48h, or 2h before the call</span>
             </div>
-            {reqs.length === 0 && (
+            {shownReqs.length === 0 && (
               <div className="req" style={{ alignItems: 'center', color: 'var(--text-secondary)', fontSize: 13 }}>You're all caught up — no requests waiting.</div>
             )}
-            {reqs.map((r) => (
+            {shownReqs.map((r) => (
               <article key={r.id} className={'req' + (panel?.id === r.id ? ' selected' : '')}>
                 <div className="top">
                   <div className="who">
@@ -199,7 +217,7 @@ function BookingsLanding() {
                     </div>
                   </div>
                   <div className="price">
-                    <b>{inr(r.price)}</b>
+                    <b>{priceOf(r)}</b>
                     <span className="chip amber"><Clock size={11} />{r.respond}</span>
                   </div>
                 </div>
@@ -208,6 +226,7 @@ function BookingsLanding() {
                   {r.conflict && callState == null && (
                     <span className="conflict"><Clock size={11} />1 other request for this time · the first one you accept gets the slot</span>
                   )}
+                  <p className="quote">“{r.short}”</p>
                 </div>
                 <div className="actions">
                   <button className="link-caret sm" onClick={() => setPanel(r)}>View details <CaretRight size={12} /></button>
@@ -222,18 +241,18 @@ function BookingsLanding() {
           <section className="sec" ref={menuRef}>
             <div className="sec-head">
               <span className="cap">UPCOMING</span>
-              <span className="count">{ups.length}</span>
+              <span className="count">{shownUps.length}</span>
             </div>
             <div className="uplist">
-              {ups.length === 0 && <div className="uprow" style={{ fontSize: 13, color: 'var(--text-secondary)' }}>No upcoming calls.</div>}
-              {ups.map((u) => (
+              {shownUps.length === 0 && <div className="uprow" style={{ fontSize: 13, color: 'var(--text-secondary)' }}>No upcoming calls.</div>}
+              {shownUps.map((u) => (
                 <div className="uprow" key={u.id}>
                   <div className={'date' + (u.today ? ' today' : '')}><small>{u.day}</small><span>{u.date}</span></div>
                   <div className="info">
                     <Face who={u.who} />
                     <div style={{ minWidth: 0 }}>
                       <b>{u.name}</b>
-                      <div className="m"><KindIcon kind={u.kind} size={13} />{u.time} · {u.kind} · {u.mins} min · {inr(u.price)}</div>
+                      <div className="m"><KindIcon kind={u.kind} size={13} />{u.time} · {u.kind} · {u.mins} min{u.aud ? ' · Brand call' : ` · ${inr(u.price)}`}</div>
                     </div>
                   </div>
                   {u.today ? (
@@ -263,7 +282,7 @@ function BookingsLanding() {
                 </div>
               ))}
             </div>
-            {menu && ups.length > 0 && (
+            {menu && shownUps.length > 0 && (
               <button className="btn btn-danger btn-lg cancel-all" style={{ fontWeight: 500, fontSize: 13, marginTop: 24 }} onClick={cancelAll}>Cancel all upcoming calls</button>
             )}
           </section>
@@ -330,7 +349,7 @@ function SidePanel({ r, onClose, onAccept, onDecline }: { r: Req; onClose: () =>
           <span className="av">{r.name[0]}</span>
           <div>
             <h3>{r.name}</h3>
-            <p className="sub">{r.handle} · Fan since {r.since}</p>
+            <p className="sub">{r.handle} · {r.aud ? `On Creators.app since ${r.since}` : `Fan since ${r.since}`}</p>
             <div className="chips">
               <span className="chip soft">{r.history}</span>
               <span className="chip amber"><Clock size={11} />{r.respond}</span>
@@ -352,7 +371,7 @@ function SidePanel({ r, onClose, onAccept, onDecline }: { r: Req; onClose: () =>
           </div>
           <div className="ps-item">
             <span className="ic"><CreditCard size={14} /></span>
-            <div><small>Payment</small><b>{inr(r.price)} paid</b><span>Held safely until you accept. Refunded to {first} automatically if you decline.</span></div>
+            {r.aud ? <div><small>Budget</small><b>{r.priceLabel}</b><span>Shared by the brand. Final rate is agreed on the call.</span></div> : <div><small>Payment</small><b>{inr(r.price)} paid</b><span>Held safely until you accept. Refunded to {first} automatically if you decline.</span></div>}
           </div>
           <div className="ps-msg">
             <small>Message from {first}</small>
@@ -381,7 +400,7 @@ function DeclineModal({ r, onClose, onConfirm }: { r: Req; onClose: () => void; 
       <div className="d-modal" role="dialog" aria-label={`Decline ${first}'s request`}>
         <button className="x" onClick={onClose} aria-label="Close"><X size={16} /></button>
         <h3>Decline {first}’s request?</h3>
-        <p className="sub">{r.whenShort} · {r.kind} · {r.mins} min · {inr(r.price)}</p>
+        <p className="sub">{r.whenShort} · {r.kind} · {r.mins} min · {priceOf(r)}</p>
         <p className="d-label" style={{ marginTop: 22 }}>Reason</p>
         <div className="reasons" role="radiogroup">
           {REASONS.map((x) => (
@@ -398,7 +417,7 @@ function DeclineModal({ r, onClose, onConfirm }: { r: Req; onClose: () => void; 
           <span className={'cbox' + (sendLink ? ' on' : '')}>{sendLink && <Check size={12} weight="bold" />}</span>
           <span>Send my booking link so {first} can pick another time<small>They’ll see your open times for the next 30 days.</small></span>
         </button>
-        <div className="info-bar"><CreditCard size={14} />{first} gets {r.who === 'rohan' ? 'his' : 'her'} {inr(r.price)} back automatically. The slot opens up for others.</div>
+        <div className="info-bar"><CreditCard size={14} />{r.aud ? `${first} will be notified. The slot opens up for others.` : `${first} gets ${r.who === 'rohan' ? 'his' : 'her'} ${inr(r.price)} back automatically. The slot opens up for others.`}</div>
         <div className="m-actions">
           <button className="btn btn-outline" onClick={onClose}>Cancel</button>
           <button className="btn btn-danger" onClick={onConfirm}>Decline request</button>
